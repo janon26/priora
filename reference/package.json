@@ -1,0 +1,15 @@
+{
+  "name": "trialrisk",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.6" },
+  "scripts": {
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "test:sql": "tests/sql/run_sql_tests.sh",
+    "fetch:trials": "node --experimental-strip-types scripts/fetch_trials.ts",
+    "fetch:pubmed": "node --experimental-strip-types scripts/fetch_pubmed.ts",
+    "build:data": "node --experimental-strip-types scripts/build_dataset.ts",
+    "train": "python train/train.py",
+    "load": "node --experimental-strip-types scripts/embed_load.ts"
+  }
+}
