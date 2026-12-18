@@ -221,7 +221,10 @@ Explain the censoring trap in one sentence and how the mature view addresses it.
   pace to TPM; stop cleanly on daily quota; skip already-embedded chunks (query DB). Count against
   `usage_budget`.
 - **Start the run tonight** and re-run each evening until done.
-**Check:** `--dry-run` prints chunk count + estimated days; kill mid-run and re-run → no duplicates.
+- `--dry-run` also estimates database size in MB (vectors ≈ 3 KB each + HNSW index + text + `trials.raw`)
+  against the Supabase 500 MB cap; if over ~400 MB, shrink before embedding (fewer papers, shorter
+  chunks, drop `raw`).
+**Check:** `--dry-run` prints chunk count, estimated days and estimated MB; kill mid-run and re-run → no duplicates.
 **Explain:** Why must trial summary chunks exclude status and stop reason?
 
 ### 3.3 Hybrid retrieval
