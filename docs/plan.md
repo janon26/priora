@@ -17,7 +17,7 @@ computed **as of** the trial's registration date so older trials can be tested h
 ClinicalTrials.gov API v2 ─┐                            ┌─ Streamlit (Community Cloud, public)
 PubMed E-utilities ────────┼─ scripts/ (run by you) ─▶ Supabase Postgres + pgvector ─┤  Demo: cached assessments
 Gemini embeddings ─────────┘                            │   trials, papers, chunks,     │  Live: passcode, 1 Gemini call
-                                                        │   assessments, usage_budget   └─ trialrisk/ core package
+                                                        │   assessments, usage_budget   └─ priora/ core package
 GitHub Actions: CI (pytest + pgvector container) · keep-alive ping every 3 days
 ```
 
@@ -58,7 +58,7 @@ Then answer that step's **Explain** questions in `LEARNING.md` (5 min, in your o
 
 ### 1.1 Repo, tooling, CI
 **Why:** A reproducible setup and CI from day one is the cheapest "production-grade" signal.
-**Files:** `pyproject.toml`, `trialrisk/__init__.py`, `trialrisk/config.py`, `tests/test_smoke.py`,
+**Files:** `pyproject.toml`, `priora/__init__.py`, `priora/config.py`, `tests/test_smoke.py`,
 `docker-compose.yml`, `.github/workflows/ci.yml`, `.env.example`, `.gitignore`, `LEARNING.md`, `README.md` (stub)
 **Do:**
 - uv project, Python 3.12; deps from AGENTS.md (shap/jupyter as dev group).
@@ -72,14 +72,14 @@ pydantic-settings give you over `os.getenv`?
 
 ### 1.2 Database schema + migrations
 **Why:** One schema for trials, papers, vectors and cached results keeps the stack to a single service.
-**Files:** `sql/001_schema.sql`, `scripts/migrate.py`, `trialrisk/db.py`, `tests/test_db.py`
+**Files:** `sql/001_schema.sql`, `scripts/migrate.py`, `priora/db.py`, `tests/test_db.py`
 **Do:**
 - Tables: `trials` (nct_id PK, indication, title, phases text[], design jsonb, conditions text[],
   interventions jsonb, eligibility text, sponsor_class, overall_status, why_stopped, stop_category,
   first_submit_date, start_date, outcome_known_date, outcome_date_approx bool, raw jsonb),
   `papers` (pmid PK, title, abstract, journal, pub_date, doi), `trial_papers` (nct_id, pmid, ref_type),
   `chunks` (id, source_type, source_id, chunk_idx, content, embedding vector(768), fts tsvector generated,
-  pub_date), `assessments` (id, created_at, input jsonb, as_of, data_as_of, result jsonb, is_demo bool),
+  pub_date), `assessments` (id, created_at, input_hash, input jsonb null, as_of, data_as_of, result jsonb, is_demo bool),
   `usage_budget` (day, kind, used), `meta` (key PK, value — e.g. `trials_refreshed_at`). Indexes: HNSW on embedding, GIN on fts, btree on dates/indication.
 - Enable RLS on all tables (no policies) so Supabase's public Data API exposes nothing.
 - `migrate.py`: applies `sql/NNN_*.sql` in order, records applied files in a `_migrations` table.
@@ -89,7 +89,7 @@ pydantic-settings give you over `os.getenv`?
 
 ### 1.3 ClinicalTrials.gov fetcher
 **Why:** Raw data cached once means every later step is fast and reproducible offline.
-**Files:** `trialrisk/ctgov.py`, `scripts/fetch_trials.py`, `config/indications/nsclc.yaml`
+**Files:** `priora/ctgov.py`, `scripts/fetch_trials.py`, `config/indications/nsclc.yaml`
 **Do:**
 - `nsclc.yaml`: `query_cond: "non-small cell lung cancer"`, biomarker list (EGFR, ALK, ROS1, KRAS, BRAF,
   MET, RET, HER2, NTRK, PD-L1), setting keywords (first-line, second-line, adjuvant, neoadjuvant,
@@ -104,7 +104,7 @@ pydantic-settings give you over `os.getenv`?
 
 ### 1.4 Normalise, classify, load
 **Why:** One normaliser used everywhere prevents train/serve drift.
-**Files:** `trialrisk/models.py`, `trialrisk/ctgov.py`, `trialrisk/stop_reasons.py`, `scripts/load_trials.py`,
+**Files:** `priora/models.py`, `priora/ctgov.py`, `priora/stop_reasons.py`, `scripts/load_trials.py`,
 `tests/test_ctgov.py`, `tests/test_stop_reasons.py`
 **Do:**
 - `Trial` (full record) and `DesignInput` (design-only subset — Rule 2) Pydantic models; `to_design()`.
@@ -134,7 +134,7 @@ pydantic-settings give you over `os.getenv`?
 
 ### 2.1 As-of filters + leakage tests
 **Why:** This is the project's core integrity guarantee; tests make it provable.
-**Files:** `trialrisk/asof.py`, `tests/test_asof.py`
+**Files:** `priora/asof.py`, `tests/test_asof.py`
 **Do:**
 - `knowable_trials(conn, as_of, indication, exclude)` → SQL filter per Rule 1.
 - `concurrent_trials(conn, as_of, indication, exclude)`.
@@ -145,7 +145,7 @@ outcome is known after as_of; concurrent set correct at boundary dates.
 
 ### 2.2 Similarity
 **Why:** "Trials like this" must be explainable, not a black box.
-**Files:** `trialrisk/similarity.py`, `tests/test_similarity.py`
+**Files:** `priora/similarity.py`, `tests/test_similarity.py`
 **Do:**
 - Extract from `DesignInput` using the indication YAML: phases, biomarkers, setting, intervention classes,
   randomised, sponsor class.
@@ -158,7 +158,7 @@ outcome is known after as_of; concurrent set correct at boundary dates.
 
 ### 2.3 Precedent report
 **Why:** A transparent rate with uncertainty is the honest headline.
-**Files:** `trialrisk/precedents.py`, `trialrisk/models.py`, `tests/test_precedents.py`
+**Files:** `priora/precedents.py`, `priora/models.py`, `tests/test_precedents.py`
 **Do:**
 - **Rate definition (used here, in 2.4 and in 5.1):** denominator = knowable precedents that are
   completed or terminated-for-accrual; numerator = terminated-for-accrual. Other terminations
@@ -177,7 +177,7 @@ Explain the censoring trap in one sentence and how the mature view addresses it.
 
 ### 2.4 Backtest harness
 **Why:** Turns "it seems to work" into numbers, at zero quota cost.
-**Files:** `scripts/backtest.py`, `trialrisk/metrics.py`, `docs/results.md`
+**Files:** `scripts/backtest.py`, `priora/metrics.py`, `docs/results.md`
 **Do:**
 - For every finished trial (completed or terminated-for-accrual; exclude other terminations and
   withdrawn from the label, matching the 2.3 rate definition) with first_submit in a given window:
@@ -203,7 +203,7 @@ Explain the censoring trap in one sentence and how the mature view addresses it.
 
 ### 3.1 Linked papers
 **Why:** Evidence tied to the precedent trials beats open-ended literature search for relevance and cost.
-**Files:** `trialrisk/pubmed.py`, `scripts/fetch_papers.py`, `tests/test_pubmed.py`
+**Files:** `priora/pubmed.py`, `scripts/fetch_papers.py`, `tests/test_pubmed.py`
 **Do:**
 - PMIDs from each trial's `referencesModule` (keep type RESULT/BACKGROUND/DERIVED) + PubMed search
   for NCT IDs in `[si]` (batched OR queries). efetch XML in batches of 200: title, abstract (with labels),
@@ -213,7 +213,7 @@ Explain the censoring trap in one sentence and how the mature view addresses it.
 
 ### 3.2 Chunk + embed (resumable)
 **Why:** Embeddings power semantic retrieval; the free quota means it must resume cleanly.
-**Files:** `trialrisk/chunking.py`, `scripts/embed.py`, `tests/test_chunking.py`
+**Files:** `priora/chunking.py`, `scripts/embed.py`, `tests/test_chunking.py`
 **Do:**
 - Chunks: one per abstract (split > ~5,000 chars), one summary chunk per trial (title, design, conditions,
   interventions — **no status/why_stopped**). Prefix each with its ID and title.
@@ -229,7 +229,7 @@ Explain the censoring trap in one sentence and how the mature view addresses it.
 
 ### 3.3 Hybrid retrieval
 **Why:** Keywords catch exact drug/gene names; vectors catch paraphrase; fusion gets both.
-**Files:** `sql/002_retrieval.sql`, `trialrisk/retrieval.py`, `tests/test_retrieval.py`
+**Files:** `sql/002_retrieval.sql`, `priora/retrieval.py`, `tests/test_retrieval.py`
 **Do:**
 - SQL `match_chunks(query_text, query_embedding, as_of, source_ids, k, mode)`: vector top-40,
   keyword top-40 using websearch_to_tsquery with `&`→`|` (keep phrases/negations), RRF k=60, score
@@ -252,7 +252,7 @@ future paper; each mode returns results.
 
 ### 3.5 Grounded synthesis
 **Why:** Generation is the last, smallest step — constrained to verified sources.
-**Files:** `trialrisk/synthesis.py`, `trialrisk/citations.py`, `trialrisk/budget.py`, `tests/test_synthesis.py`
+**Files:** `priora/synthesis.py`, `priora/citations.py`, `priora/budget.py`, `tests/test_synthesis.py`
 **Do:**
 - Context = PrecedentReport (as a small table cited `[STATS]`) + top retrieved chunks from papers linked
   to the top precedents, all as-of filtered. System prompt: cite `[NCT…]`/`[PMID:…]` only from the list,
@@ -268,17 +268,19 @@ one real call on a demo trial prints a cited summary.
 
 ### 4.1 `assess()` orchestration
 **Why:** One typed entry point = the future API endpoint.
-**Files:** `trialrisk/assess.py`, `trialrisk/models.py`, `tests/test_assess.py`
+**Files:** `priora/assess.py`, `priora/models.py`, `tests/test_assess.py`
 **Do:** `assess(design: DesignInput, as_of, indication, live: bool) -> Assessment`: precedents →
 retrieval → synthesis (if live) → (model score slot, filled in 5.4) → save to `assessments` → return with id.
-Cache: identical input+as_of returns stored result. CLI: `python -m trialrisk.assess NCT… [--as-of]`.
+Cache: identical input+as_of (keyed by `input_hash`) returns stored result. **Privacy:** the `input`
+column is saved only when the design came from a public NCT record; blank-form runs store `input_hash`
+only (`input` null) and keep free text (title, eligibility) out of `result`. CLI: `python -m priora.assess NCT… [--as-of]`.
 **Check:** test with mocks; CLI on one real NCT prints JSON summary and an id.
 **Explain:** Where in this flow could a leak sneak back in, and what stops it?
 
 ### 4.2 Input page
 **Files:** `app/Home.py`, `app/pages/1_Assess.py`, `app/ui.py`
 **Do:** NCT lookup (fetch → show **design fields only**, editable) or blank form; as-of date (default
-first-submit date, or today for new drafts; warn if as-of is after the last data refresh); live run requires `APP_PASSCODE`; spinner; errors shown plainly.
+first-submit date, or today for new drafts; warn if as-of is after the last data refresh); live run requires `APP_PASSCODE`; notice on the blank form: "Don't enter confidential protocol details — form text is not stored, but treat this as a public demo"; spinner; errors shown plainly.
 **Check:** run locally; assess one trial via NCT and one via form.
 **Explain:** Why show the fetched fields as editable instead of using them silently?
 
@@ -311,7 +313,7 @@ activity — any commit re-enables). Smoke-test demo + passcode live run.
 ## Week 5 — ML model
 
 ### 5.1 Feature table
-**Files:** `trialrisk/features.py`, `scripts/build_features.py`, `tests/test_features.py`
+**Files:** `priora/features.py`, `scripts/build_features.py`, `tests/test_features.py`
 **Do:** design-only features (phase, randomised, masking, model, sponsor class, biomarker flags,
 setting, intervention classes, n arms, eligibility length, inclusion/exclusion counts, age limits) +
 as-of features (precedent rate, n precedents, n concurrent) computed at each trial's first-submit date.
@@ -337,7 +339,7 @@ heavily; otherwise ship LR.
 **Explain:** Why pre-register the decision rule?
 
 ### 5.4 Serve the winner
-**Files:** `trialrisk/model.py`, `trialrisk/assess.py`, `app/pages/2_Result.py`, `models/` (artifact), `tests/test_model.py`
+**Files:** `priora/model.py`, `priora/assess.py`, `app/pages/2_Result.py`, `models/` (artifact), `tests/test_model.py`
 **Do:** export (LR → JSON weights + scaler; LightGBM → model file, drivers via `pred_contrib`);
 `score(design, as_of)` → probability + top drivers as odds multipliers; show beside the precedent rate
 with the association note. App deps stay small (no shap in requirements.txt).
@@ -361,7 +363,7 @@ limitations (registry edits, vague stop reasons, free-tier sleep, NSCLC only); h
 **Check:** a stranger could run the demo and understand the results from README alone.
 
 ### 6.2 Hardening
-**Files:** as needed in `trialrisk/`, `app/`
+**Files:** as needed in `priora/`, `app/`
 **Do:** friendly errors (CT.gov down, quota exhausted, invalid NCT); input validation; logging; pin deps;
 research-use disclaimer; `ruff` clean; coverage of `asof`, `citations`, `precedents` ≥ 90%.
 **Check:** CI green; manual run of each error path.
