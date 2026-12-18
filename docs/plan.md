@@ -160,6 +160,10 @@ outcome is known after as_of; concurrent set correct at boundary dates.
 **Why:** A transparent rate with uncertainty is the honest headline.
 **Files:** `trialrisk/precedents.py`, `trialrisk/models.py`, `tests/test_precedents.py`
 **Do:**
+- **Rate definition (used here, in 2.4 and in 5.1):** denominator = knowable precedents that are
+  completed or terminated-for-accrual; numerator = terminated-for-accrual. Other terminations
+  (safety, funding, …) and withdrawn-before-enrolment trials are **excluded** from the rate and shown
+  only as separate counts. `n_precedents` below means this denominator.
 - `PrecedentReport`: n_precedents, accrual_terminations, rate + **Wilson 95% CI**, indication base rate
   as of the same date, counts by stop category (+ completed, withdrawn), n_concurrent,
   `too_few` flag (n < 20), top-k precedent list with outcome and reasons.
@@ -175,8 +179,9 @@ Explain the censoring trap in one sentence and how the mature view addresses it.
 **Why:** Turns "it seems to work" into numbers, at zero quota cost.
 **Files:** `scripts/backtest.py`, `trialrisk/metrics.py`, `docs/results.md`
 **Do:**
-- For every finished trial (completed or terminated-for-accrual; exclude other terminations from the
-  label) with first_submit in a given window: precedent rate as of its first-submit date.
+- For every finished trial (completed or terminated-for-accrual; exclude other terminations and
+  withdrawn from the label, matching the 2.3 rate definition) with first_submit in a given window:
+  precedent rate as of its first-submit date.
 - Metrics: ROC-AUC, PR-AUC (with base rate), accrual rate in top quintile ÷ base rate (bootstrap CI),
   calibration by quintile — computed for **both** the all-precedents and the mature rate.
   Save per-trial rows to `data/backtest_<window>.parquet`.
